@@ -48,8 +48,8 @@ export default function TopNav() {
       </div>
       <div className="flex items-center gap-3">
         <span className="hidden md:flex items-center gap-2 label-tech">
-          <span className="w-2 h-2 rounded-full bg-[#00E676] pulse-dot text-[#00E676]" />
-          FREK CORE CONNECTED
+          <span className="w-2 h-2 rounded-full bg-gray-500" />
+          FREK CORE non connecté
         </span>
         <div
           data-testid="frek-id-badge"

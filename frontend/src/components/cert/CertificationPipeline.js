@@ -3,7 +3,7 @@ import { CheckCircle2, Loader2, Circle, Fingerprint, Package, Cpu, ShieldCheck }
 const STEPS = [
   { key: "session", num: "01", title: "SESSION ANALYZER", desc: "Active session · L0/L1 proofs collected", icon: Cpu },
   { key: "assets", num: "02", title: "ASSET COMPILER", desc: "Stems detected · provenance verified 100%", icon: Package },
-  { key: "object", num: "03", title: "FK OBJECT CREATOR (V3 HARDWARE)", desc: "L2 attestation confirmed · Secure Element", icon: Fingerprint },
+  { key: "object", num: "03", title: "FK OBJECT CREATOR (V3 HARDWARE)", desc: "L2 attestation non confirmée · Secure Element simulé", icon: Fingerprint },
   { key: "signature", num: "04", title: "SECURE SIGNATURE", desc: "Ed25519 signature by the FREK-ID", icon: ShieldCheck },
 ];
 

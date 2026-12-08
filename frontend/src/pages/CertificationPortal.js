@@ -86,7 +86,7 @@ export default function CertificationPortal() {
     const res = await publishObject(selectedId);
     setPublishStatus(res.status);
     setRefreshKey((k) => k + 1);
-    toast.success("Published to KORA");
+    toast.success("Publication locale simulée (KORA non connecté)");
   };
 
   const hasObject = !!currentObject;
@@ -119,13 +119,13 @@ export default function CertificationPortal() {
           {/* status chips */}
           <div className="flex flex-wrap gap-2">
             {[
-              ["FREKCORE", publishStatus?.FREKCORE || (hasObject ? "ready" : "idle")],
-              ["DAW SYNC", publishStatus?.DAW_SYNC || (hasObject ? "active" : "idle")],
-              ["HARDWARE", publishStatus?.HARDWARE || (hasObject ? "attested" : "idle")],
+              ["FREKCORE", publishStatus?.FREKCORE || (hasObject ? "not_connected" : "idle")],
+              ["DAW SYNC", publishStatus?.DAW_SYNC || (hasObject ? "not_connected" : "idle")],
+              ["HARDWARE", publishStatus?.HARDWARE || (hasObject ? "not_attested" : "idle")],
             ].map(([k, v]) => (
               <span key={k} data-testid={`status-${k.replace(" ", "-").toLowerCase()}`}
                 className={`text-[10px] tracking-[0.15em] uppercase px-3 py-1.5 rounded-full border ${
-                  v === "idle" ? "border-white/10 text-gray-600"
+                  v === "idle" || v.startsWith("not_") ? "border-white/10 text-gray-600"
                   : "border-[#00E676]/40 bg-[#00E676]/10 text-[#00E676]"}`}>
                 {k} · {v}
               </span>

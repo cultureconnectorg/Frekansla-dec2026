@@ -46,7 +46,7 @@ export default function PluginWindow() {
               FREK CORE
             </span>
             <span className="text-[10px] tracking-[0.15em] uppercase px-2 py-1 rounded-full border border-[#00E5FF]/40 bg-[#00E5FF]/10 text-[#00E5FF]">
-              L2 SECURED
+              L2 non attesté
             </span>
           </div>
         </div>

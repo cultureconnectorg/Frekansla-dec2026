@@ -7,6 +7,7 @@ import os
 import logging
 import copy
 from pathlib import Path
+from typing import Optional
 from datetime import datetime, timezone
 
 import frek_crypto as fc
@@ -158,7 +159,7 @@ def build_fk_object(session: dict, ident: dict, license_str: str) -> dict:
         {"level": "L1", "type": "provenance_verification", "issuer": ident["did"],
          "status": "verified", "coverage": 100},
         {"level": "L2", "type": "hardware_attestation", "issuer": "FREK Secure Element V3",
-         "status": "confirmed", "simulated": True},
+         "status": "not_attested", "simulated": True},
     ]
 
     proofs = {
@@ -300,61 +301,99 @@ async def publish_object(object_id: str):
     await append_provenance(object_id, "PUBLISHED_TO_KORA", "L2",
                             {"kora_ref": kora_ref, "simulated": True})
     return {"object_id": object_id, "published": True, "kora_ref": kora_ref,
-            "status": {"FREKCORE": "synced", "DAW_SYNC": "active", "HARDWARE": "attested"}}
+            "simulated": True,
+            "status": {"FREKCORE": "not_connected", "DAW_SYNC": "not_connected",
+                       "HARDWARE": "not_attested"}}
 
 
 # ---------------- Verification engine ----------------
-def verify_engine(fk_object: dict, known_dids: set) -> dict:
-    """Returns AUTHENTIC / VALID / UNVERIFIABLE / INVALID + tamper detection."""
-    checks = {}
-    proofs = fk_object.get("proofs", {})
-    sig = proofs.get("signature")
-
-    if not sig or "value" not in sig or "public_key" not in sig:
-        return {"result": "UNVERIFIABLE", "reason": "Missing signature block",
-                "checks": {"signature_present": False}, "tampered": False}
-
-    payload = signable_payload(fk_object)
-    recomputed_hash = fc.content_hash(payload)
-
-    # tamper detection: signed_fields_hash must match recomputed payload hash
-    hash_match = recomputed_hash == sig.get("signed_fields_hash")
-    checks["signed_fields_hash_match"] = hash_match
-
-    # content hash integrity
-    content_ok = fc.content_hash(fk_object.get("content", {})) == \
-        fk_object.get("manifest", {}).get("content_hash")
-    checks["content_hash_match"] = content_ok
-
-    sig_valid = fc.verify_signature(sig["public_key"], payload, sig["value"])
-    checks["signature_valid"] = sig_valid
-
-    did_known = sig.get("did") in known_dids
-    checks["issuer_recognized"] = did_known
-
-    tampered = (not hash_match) or (not content_ok) or (not sig_valid)
-
-    if tampered:
-        return {"result": "INVALID", "reason": "Signature or content integrity failed",
-                "checks": checks, "tampered": True}
-    if did_known:
-        return {"result": "AUTHENTIC",
-                "reason": "Signature valid, content intact, issuer recognized by FREKCORE",
-                "checks": checks, "tampered": False}
-    return {"result": "VALID",
-            "reason": "Signature valid & content intact, issuer not in local FREKCORE registry",
-            "checks": checks, "tampered": False}
+# La clé de vérification vient toujours du registre FREK-ID enregistré côté serveur
+# pour le DID annoncé ; une clé embarquée dans l'objet doit lui être identique.
+# Un objet n'est AUTHENTIC que si toutes les conditions de verify_engine sont réunies.
+def _signature_block(fk_object) -> Optional[dict]:
+    if not isinstance(fk_object, dict):
+        return None
+    proofs = fk_object.get("proofs")
+    sig = proofs.get("signature") if isinstance(proofs, dict) else None
+    return sig if isinstance(sig, dict) else None
 
 
-async def known_dids_set() -> set:
-    dids = await db.frek_identity.distinct("did")
-    return set(dids)
+async def identity_registry_for(fk_object) -> dict:
+    """Registre FREK-ID limité au DID annoncé par l'objet : {did: enregistrement}."""
+    sig = _signature_block(fk_object)
+    did = sig.get("did") if sig else None
+    if not isinstance(did, str):
+        return {}
+    record = await db.frek_identity.find_one(
+        {"did": did}, {"_id": 0, "did": 1, "public_key": 1, "active": 1})
+    return {did: record} if record else {}
+
+
+def verify_engine(fk_object, registry: dict) -> dict:
+    """Verdict AUTHENTIC, INVALID ou UNVERIFIABLE, avec motif (reason_code).
+
+    registry : {did: enregistrement FREK-ID} (voir identity_registry_for).
+    """
+    checks: dict = {}
+
+    def verdict(result: str, code: str, reason: str, tampered: bool = False) -> dict:
+        return {"result": result, "reason_code": code, "reason": reason,
+                "checks": checks, "tampered": tampered}
+
+    sig = _signature_block(fk_object)
+    checks["signature_present"] = sig is not None and isinstance(sig.get("value"), str)
+    if not checks["signature_present"]:
+        return verdict("UNVERIFIABLE", "signature_missing", "Missing or malformed signature block")
+
+    record = registry.get(sig.get("did")) if isinstance(sig.get("did"), str) else None
+    checks["issuer_recognized"] = record is not None
+    if record is None:
+        return verdict("UNVERIFIABLE", "issuer_unknown",
+                       "Issuer DID is not registered in FREKCORE")
+
+    checks["issuer_active"] = record.get("active") is True
+    if not checks["issuer_active"]:
+        return verdict("UNVERIFIABLE", "issuer_inactive", "Issuer identity is not active")
+
+    registered_key = record.get("public_key")
+    if not isinstance(registered_key, str) or not registered_key:
+        return verdict("UNVERIFIABLE", "key_absent",
+                       "No public key is registered for this issuer DID")
+
+    embedded_key = sig.get("public_key")
+    checks["issuer_key_match"] = embedded_key is None or embedded_key == registered_key
+    checks["algorithm_ok"] = sig.get("alg") == "Ed25519"
+    if not checks["algorithm_ok"]:
+        return verdict("UNVERIFIABLE", "unsupported_algorithm", "Unsupported signature algorithm")
+
+    try:
+        payload = signable_payload(fk_object)
+        manifest = fk_object.get("manifest")
+        expected_content_hash = manifest.get("content_hash") if isinstance(manifest, dict) else None
+        checks["signed_fields_hash_match"] = fc.content_hash(payload) == sig.get("signed_fields_hash")
+        checks["content_hash_match"] = fc.content_hash(fk_object.get("content", {})) == expected_content_hash
+        checks["signature_valid"] = fc.verify_signature(registered_key, payload, sig["value"])
+    except (TypeError, ValueError, AttributeError):
+        return verdict("UNVERIFIABLE", "malformed_object", "Object structure cannot be verified")
+
+    failures = [code for key, code in (
+        ("issuer_key_match", "issuer_key_mismatch"),
+        ("signature_valid", "signature_invalid"),
+        ("signed_fields_hash_match", "signed_fields_mismatch"),
+        ("content_hash_match", "content_hash_mismatch"),
+    ) if not checks[key]]
+    if failures:
+        return verdict("INVALID", failures[0],
+                       "Signature or content integrity failed", tampered=True)
+
+    return verdict("AUTHENTIC", "issuer_verified",
+                   "Signature valid under the key registered for the issuer DID, content intact")
 
 
 @api_router.post("/verify")
 async def verify(payload: VerifyRequest):
-    known = await known_dids_set()
-    return verify_engine(payload.fk_object, known)
+    registry = await identity_registry_for(payload.fk_object)
+    return verify_engine(payload.fk_object, registry)
 
 
 @api_router.get("/objects/{object_id}/verify")
@@ -362,8 +401,8 @@ async def verify_object(object_id: str):
     d = await db.fk_objects.find_one({"object_id": object_id}, {"_id": 0})
     if not d:
         raise HTTPException(status_code=404, detail="Object not found")
-    known = await known_dids_set()
-    return verify_engine(d["fk_object"], known)
+    registry = await identity_registry_for(d["fk_object"])
+    return verify_engine(d["fk_object"], registry)
 
 
 # ---------------- Diagnostics console ----------------
@@ -379,6 +418,14 @@ async def resolve_object(req: DiagnosticsRequest) -> dict:
 
 @api_router.post("/diagnostics")
 async def diagnostics(req: DiagnosticsRequest):
+    try:
+        return await _run_diagnostics(req)
+    except (KeyError, TypeError, AttributeError, IndexError):
+        # objet fourni mal formé : réponse explicite plutôt qu'une erreur 500
+        raise HTTPException(status_code=400, detail="Malformed FK object")
+
+
+async def _run_diagnostics(req: DiagnosticsRequest) -> dict:
     cmd = req.command.lower()
     lines = []
     if cmd == "inspect":
@@ -408,16 +455,14 @@ async def diagnostics(req: DiagnosticsRequest):
         lines.append("STRUCTURE VALID" if not missing and sig_ok else "STRUCTURE INCOMPLETE")
     elif cmd == "verify":
         obj = await resolve_object(req)
-        known = await known_dids_set()
-        res = verify_engine(obj, known)
+        res = verify_engine(obj, await identity_registry_for(obj))
         lines = [f"$ frek verify {obj['object_id']}"]
         for k, v in res["checks"].items():
             lines.append(f"[{'OK' if v else 'FAIL'}] {k}")
         lines.append(f"RESULT: {res['result']} — {res['reason']}")
     elif cmd == "doctor":
         obj = await resolve_object(req)
-        known = await known_dids_set()
-        res = verify_engine(obj, known)
+        res = verify_engine(obj, await identity_registry_for(obj))
         lines = [
             f"$ frek doctor {obj['object_id']}",
             "== IDENTITY ==",
