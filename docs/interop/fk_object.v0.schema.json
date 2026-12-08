@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://frekansla.example/interop/fk_object.v0.schema.json",
+  "title": "FK Object v0.1",
+  "description": "Objet FREKANSLA certifié (fk_version 0.1). Aucune valeur de clé réelle n'est contenue dans ce schéma.",
+  "type": "object",
+  "required": ["fk_version", "object_id", "manifest", "identity", "content", "rights", "credentials", "provenance", "proofs"],
+  "additionalProperties": false,
+  "properties": {
+    "fk_version": {"const": "0.1"},
+    "object_id": {"type": "string", "minLength": 1, "maxLength": 64},
+    "manifest": {
+      "type": "object",
+      "required": ["type", "title", "created_at", "generator", "fk_version", "content_hash"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"const": "audio_certification"},
+        "title": {"type": "string", "maxLength": 200},
+        "created_at": {"type": "string", "format": "date-time"},
+        "generator": {"type": "string", "maxLength": 200},
+        "fk_version": {"const": "0.1"},
+        "content_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "identity": {
+      "type": "object",
+      "description": "Identité publique de l'émetteur (informative : la vérification utilise le registre serveur, pas ce bloc).",
+      "required": ["did", "public_key", "key_alg", "branch", "created_at"],
+      "additionalProperties": false,
+      "properties": {
+        "did": {"type": "string", "pattern": "^did:frek:[0-9a-f]+$"},
+        "public_key": {"type": "string", "minLength": 1},
+        "key_alg": {"const": "Ed25519"},
+        "branch": {"type": "string"},
+        "created_at": {"type": "string"}
+      }
+    },
+    "content": {
+      "type": "object",
+      "required": ["session", "audio", "stems"],
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "type": "object",
+          "required": ["title", "bpm", "macros"],
+          "properties": {
+            "title": {"type": "string", "maxLength": 200},
+            "bpm": {"type": "number"},
+            "macros": {"type": "object"}
+          }
+        },
+        "audio": {
+          "type": "object",
+          "required": ["source_type", "duration"],
+          "properties": {
+            "source_type": {"type": "string"},
+            "sample_hash": {"type": ["string", "null"]},
+            "duration": {"type": "number", "minimum": 0}
+          }
+        },
+        "stems": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "rights": {
+      "type": "object",
+      "required": ["license", "owner_did", "transferable"],
+      "additionalProperties": false,
+      "properties": {
+        "license": {"type": "string"},
+        "owner_did": {"type": "string"},
+        "transferable": {"type": "boolean"}
+      }
+    },
+    "credentials": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["level", "type", "issuer", "status"],
+        "properties": {
+          "level": {"enum": ["L0", "L1", "L2"]},
+          "type": {"type": "string"},
+          "issuer": {"type": "string"},
+          "status": {"type": "string"},
+          "coverage": {"type": "number"},
+          "simulated": {"type": "boolean"}
+        }
+      }
+    },
+    "provenance": {"type": "array", "items": {"type": "object"}},
+    "proofs": {
+      "type": "object",
+      "required": ["attestation_level", "secure_element", "anchor", "signature"],
+      "properties": {
+        "attestation_level": {"enum": ["L0", "L1", "L2"]},
+        "secure_element": {"type": "object"},
+        "anchor": {"type": "object"},
+        "signature": {
+          "type": "object",
+          "required": ["alg", "did", "signed_fields_hash", "value", "signed_at"],
+          "additionalProperties": false,
+          "properties": {
+            "alg": {"const": "Ed25519"},
+            "did": {"type": "string", "pattern": "^did:frek:[0-9a-f]+$"},
+            "public_key": {"type": "string", "description": "Optionnelle. Si présente, doit être identique à la clé enregistrée côté serveur pour ce DID."},
+            "signed_fields_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "value": {"type": "string", "minLength": 1},
+            "signed_at": {"type": "string", "format": "date-time"}
+          }
+        }
+      }
+    }
+  }
+}
